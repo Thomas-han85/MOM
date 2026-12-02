@@ -244,6 +244,31 @@ public class RecorderPlugin extends Plugin {
         call.resolve();
     }
 
+    /* 12/02: 통짜 녹음 보관본 목록(RecorderService.openArchive 참고). 웹 저장소가 지워져도 여기서 소리를 되찾는다.
+       경로는 adb 로도 꺼낼 수 있다: /sdcard/Android/data/<앱>/files/Recordings */
+    @PluginMethod
+    public void archives(PluginCall call) {
+        File dir = RecorderService.archiveDir(getContext());
+        File[] files = dir.listFiles();
+        JSArray out = new JSArray();
+        if (files != null) {
+            java.util.Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
+            for (File f : files) {
+                JSObject o = new JSObject();
+                o.put("name", f.getName());
+                o.put("size", f.length());
+                o.put("ms", Math.max(0, (f.length() - 44) * 1000L / (RecorderService.RATE * 2)));
+                o.put("mtime", f.lastModified());
+                out.put(o);
+            }
+        }
+        JSObject r = new JSObject();
+        r.put("dir", dir.getAbsolutePath());
+        r.put("free", dir.getUsableSpace());
+        r.put("files", out);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void clearCache(PluginCall call) {
         File dir = new File(getContext().getCacheDir(), "segments");

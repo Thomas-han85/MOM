@@ -77,6 +77,17 @@ public class RecorderService extends Service {
     /** 실제로 녹음된 오디오의 누적 길이. 일시정지 구간은 포함하지 않는다. */
     private volatile long recordedMs = 0;
 
+    /* 12/02 실장님: 폰 트엠 저장소(IndexedDB)가 두 번 통째로 사라졌다(10/15 59분, 12/02 노트 0).
+       웹뷰 저장소는 폰이 공간이 모자라면 말없이 지운다. 구간 파일도 캐시 폴더라 같은 신세다.
+       그래서 녹음 한 번을 통째로 앱 전용 바깥 폴더(Android/data/<앱>/files/Recordings)에도 쓴다.
+       이 폴더는 캐시·웹 저장소 정리로 지워지지 않는다(앱을 지울 때만). 버퍼를 받는 대로 덧붙이고,
+       구간을 닫을 때마다 헤더를 고쳐 써서 앱이 죽어도 그때까지는 들을 수 있는 wav 로 남는다. */
+    private RandomAccessFile arch = null;
+    private File archFile = null;
+    private long archBytes = 0;
+    static final long ARCH_KEEP_MS = 45L * 24 * 3600 * 1000;   // 45일 지난 것은 지운다
+    static final long ARCH_MIN_FREE = 800L * 1024 * 1024;      // 빈 공간이 이보다 적으면 오래된 것부터 지운다
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override
@@ -179,6 +190,7 @@ public class RecorderService extends Service {
         File dir = new File(getCacheDir(), "segments");
         if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
+        openArchive();
 
         RandomAccessFile raf = null;
         File cur = null;
@@ -227,6 +239,10 @@ public class RecorderService extends Service {
                     if (!routeChecked) { routeChecked = true; reportMicRoute(); }
                     raf.write(buf, 0, n);
                     curSamples += n / 2;
+                    if (arch != null) {
+                        try { arch.write(buf, 0, n); archBytes += n; }
+                        catch (Exception e) { closeArchive(); }
+                    }
 
                     // ── 문장 경계에서 자르기 ──
                     // 시계로 자르면 단어 한가운데가 잘린다. 말이 끊긴 자리에서 자른다.
@@ -262,6 +278,7 @@ public class RecorderService extends Service {
             emitError("녹음 중 오류: " + e.getMessage());
         } finally {
             if (raf != null) closeChunk(raf, cur, curSamples);
+            closeArchive();
             try { if (audio != null) { if (micActive) audio.stop(); audio.release(); } }
             catch (Exception ignored) {}
             audio = null;
@@ -289,6 +306,7 @@ public class RecorderService extends Service {
         } catch (Exception e) {
             try { raf.close(); } catch (Exception ignored) {}
         }
+        syncArchiveHeader();
         if (f == null) return;
         // 0.4초 미만은 의미 없는 조각이다. 전사 비용만 나가므로 버린다.
         if (samples < RATE * 2 / 5) { //noinspection ResultOfMethodCallIgnored
@@ -300,6 +318,70 @@ public class RecorderService extends Service {
         if (listener != null) listener.onChunk(f, seq++, offset, durMs);
         else //noinspection ResultOfMethodCallIgnored
             f.delete();
+    }
+
+    /* ---------------- 통짜 녹음 보관본 ---------------- */
+
+    static File archiveDir(Context c) {
+        File base = c.getExternalFilesDir(null);
+        if (base == null) base = c.getFilesDir();          // 바깥 저장소가 없으면 앱 내부(캐시 아님)
+        return new File(base, "Recordings");
+    }
+
+    private void openArchive() {
+        try {
+            File d = archiveDir(this);
+            if (!d.exists()) //noinspection ResultOfMethodCallIgnored
+                d.mkdirs();
+            pruneArchive(d);
+            String name = "tm_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                    .format(new java.util.Date()) + ".wav";
+            archFile = new File(d, name);
+            arch = new RandomAccessFile(archFile, "rw");
+            arch.setLength(0);
+            arch.write(wavHeader(0));
+            archBytes = 0;
+        } catch (Exception e) {
+            arch = null; archFile = null;
+            emitError("통짜 녹음 보관본을 만들지 못했습니다(녹음은 계속됩니다): " + e.getMessage());
+        }
+    }
+
+    private void syncArchiveHeader() {
+        if (arch == null) return;
+        try {
+            long p = arch.getFilePointer();
+            arch.seek(0);
+            arch.write(wavHeader((int) Math.min(archBytes, Integer.MAX_VALUE - 64)));
+            arch.seek(p);
+            arch.getFD().sync();
+        } catch (Exception ignored) { }
+    }
+
+    private void closeArchive() {
+        if (arch == null) return;
+        syncArchiveHeader();
+        try { arch.close(); } catch (Exception ignored) {}
+        arch = null;
+        // 0.5초도 안 되는 빈 껍데기는 남기지 않는다.
+        if (archFile != null && archBytes < RATE) //noinspection ResultOfMethodCallIgnored
+            archFile.delete();
+        archFile = null;
+    }
+
+    /* 오래된 것(45일)과, 빈 공간이 모자랄 때 오래된 것부터 지운다. 이번 녹음은 아직 안 만들었다. */
+    static void pruneArchive(File d) {
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        java.util.Arrays.sort(fs, (a, b) -> a.getName().compareTo(b.getName()));
+        long now = System.currentTimeMillis();
+        for (File f : fs) {
+            boolean old = now - f.lastModified() > ARCH_KEEP_MS;
+            boolean tight = d.getUsableSpace() < ARCH_MIN_FREE;
+            if (old || tight) //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            else break;
+        }
     }
 
     private static byte[] wavHeader(int dataLen) {
