@@ -1009,7 +1009,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.11.17-2";
+const APP_VERSION = "2026.12.02-1";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -3924,8 +3924,9 @@ function readPrayerShape(text){
   for(let i = 0; i < lines.length; i++){
     const raw = lines[i], t = raw.trim();
     if(!t) continue;
-    if(!style.common && /공통/.test(t) && /^([#>*\-]|\d)/.test(t)) style.common = t;
-    else if(!style.personLabel && /개인/.test(t) && /^([#>*\-]|\d)/.test(t) && !prayerHasItemsAfter(lines, i)) style.personLabel = t;
+    /* 12/02: 실장님이 절 머리를 「■ 공통 기도제목」「■ 개인 기도제목」으로 고쳐 쓰셨다. 도형 기호도 절 머리로 읽는다. */
+    if(!style.common && /공통/.test(t) && /^([#>*\-■□◆◇▶●○]|\d)/.test(t)) style.common = t;
+    else if(!style.personLabel && /개인/.test(t) && /^([#>*\-■□◆◇▶●○]|\d)/.test(t) && !prayerHasItemsAfter(lines, i)) style.personLabel = t;
     else if(!style.follow && /지난/.test(t) && /후속/.test(t)) style.follow = t;
     const nm = prayerNameLine(t);
     if(nm && prayerHasItemsAfter(lines, i) && (!/^[-*]\s/.test(t) || prayerIndentAfter(lines, i))){
@@ -4213,9 +4214,11 @@ function buildPrayerDoc(parsed, followUp, note){
   const bul = (st && st.bullet) || "- ";
   const gap = (st && st.gap) || "\n\n";
   let out = note ? prayerHeader(note) + "\n\n" : "";
-  out += ((st && st.common) || "## 공통 기도제목") + gap;
-  out += parsed.common.length ? parsed.common.map(x=>bul+x).join("\n") : "없음";
-  out += "\n\n";
+  /* 12/02: 공통 제목이 없으면 절째 뺀다 — 실장님이 11/16 판에서 「없음」 절을 지우셨다. */
+  if(parsed.common.length){
+    out += ((st && st.common) || "## 공통 기도제목") + gap;
+    out += parsed.common.map(x=>bul+x).join("\n") + "\n\n";
+  }
   if(st && st.personLabel) out += st.personLabel + gap;
   const names = [...parsed.byName.keys()].filter(n=>n!=="발언자 불명");
   names.forEach((nm, i) => {
