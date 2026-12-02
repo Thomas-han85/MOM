@@ -1009,7 +1009,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.02-2";
+const APP_VERSION = "2026.12.02-3";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -1418,7 +1418,7 @@ function sttTerms(note){
 }
 /* 기기 설정(용어집)과 상관없이 늘 넘기는 이름. 용어집은 기기마다 따로라 폰·노트북에 같이 넣으려면 여기가 낫다.
    11/17 귀 판정: 「NHO에서」를 트엠은 NH, Whisper 는 LH2 로 적었다(용어집에 없었음). */
-const BUILTIN_TERMS = ["NHO"];
+const BUILTIN_TERMS = ["NHO", "BOD", "NIBC"];   /* 12/02 실장님: BOD·NIBC 가 자꾸 틀린다(「비오리」 등) */
 
 /* 용어집의 표기도 전사에 넘긴다. "적산 = bóc tách khối lượng = quantity takeoff" 의 세 쪽이 다 낱말이다 —
    한 회의에서 세 언어가 오가니 어느 쪽으로 말할지 모른다. 예전에는 통역에만 썼다.
