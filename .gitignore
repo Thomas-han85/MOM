@@ -16,3 +16,5 @@ backup*.json
 # 서명 키스토어. 절대 커밋 금지 — GitHub secret 으로만 전달한다.
 keys/
 *.keystore
+tools/__pycache__/
+tools/local_tts.log
