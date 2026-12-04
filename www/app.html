@@ -1028,7 +1028,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.04-1";
+const APP_VERSION = "2026.12.04-2";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -2992,7 +2992,7 @@ function ttsPump(){
       if(ttsWatch){ clearTimeout(ttsWatch); ttsWatch = null; }
       if(e && e.local && !localTtsTold){
         localTtsTold = true;
-        toast("노트북 목소리 프로그램이 꺼져 있어 내장 목소리로 읽습니다(좌우 안 갈림) · tools/local_tts_start.bat 을 켜 주세요", 10000);
+        toast("노트북 목소리에 닿지 않아 내장 목소리로 읽습니다(좌우 안 갈림) · 엣지가 「이 기기의 다른 앱·서비스 접근」을 물으면 허용을 눌러 주세요. 그래도 안 되면 tools/local_tts_start.bat 을 켜 주세요", 12000);
       }
       if(!(e && e.local) && ttsModelGone(e)){
         CFG.voice = "device"; saveCfg();
