@@ -445,6 +445,9 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 12.10-1: 폰에서 꾹 누르면 브라우저가 길게 누르기(글자 고르기·메뉴)나 끌기로 보고 pointercancel 을 보내
+   말하기가 바로 꺼졌다. 이 단추에서는 끌기·길게 누르기·글자 고르기를 모두 끈다. */
+#l-spk{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 </style>
 </head>
 <body>
@@ -1028,7 +1031,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.04-2";
+const APP_VERSION = "2026.12.10-1";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -13596,6 +13599,8 @@ $("l-spk").onclick = toggleSpkLive;
   b.addEventListener("pointerup", up);
   b.addEventListener("pointercancel", up);
   b.addEventListener("pointerleave", up);
+  // 길게 누르면 뜨는 메뉴가 손가락을 가로채지 않게 한다(12.10-1)
+  b.addEventListener("contextmenu", e => { if(usable() || spkGateOn) e.preventDefault(); });
   // 손가락을 뗀 뒤 click 이 또 오면 안내 토스트가 뜬다. 꾹 누르기일 때는 삼킨다.
   b.addEventListener("click", e => { if(usable() || (recording && mode !== "talk" && (CFG.spkPush||"hold") !== "toggle")) e.stopImmediatePropagation(); }, true);
 })();
