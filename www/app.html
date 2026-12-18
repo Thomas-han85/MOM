@@ -1041,7 +1041,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.18-2";
+const APP_VERSION = "2026.12.18-3";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -7989,6 +7989,7 @@ async function chunkPcm(h){
 /* 회의 소리를 드라이브에 이어 올린다. 몇 번을 불러도 이어서 간다. */
 async function audioUpload(noteId, onStep){
   if(audioUploading.has(noteId)) return;
+  if(recording) return;   // 12.18-3 — 녹음하는 동안에는 옛 소리를 올리지 않는다. 12/18 오후 회의 도중 137MB·165MB 가 올라갔다
   audioUploading.add(noteId);
   try{
     let n = await get("notes", noteId); if(!n) return;
@@ -8040,6 +8041,7 @@ async function audioUpload(noteId, onStep){
       const a = pos, b = pos + bl;                    // [a, b)
       if(b > up.sent){
         if(!wifiOk()) throw new Error("와이파이가 끊겨 소리 올리기를 멈춥니다 · 다음에 이어서");
+        if(recording) throw new Error("녹음 중에는 소리 올리기를 쉽니다 · 끝나면 이어서 올립니다");
         if(onStep) onStep("소리를 드라이브로 올리는 중… " + Math.round(up.sent / total * 100) + "%");
         const skip = Math.max(0, up.sent - a);
         let r = null;
@@ -8102,6 +8104,7 @@ async function audioUploadDone(noteId, up, fileJson, withAudio){
 /* 덜 올린 소리를 이어 올린다. 앱이 켜질 때와 맞춤 때 부른다. 기다리지 않는다. */
 async function resumeAudioUploads(){
   if(!DIAR_RELAY() || !navigator.onLine) return;
+  if(recording) return;   // 12.18-3 — 녹음 중에는 시작하지 않는다
   /* 덜 올린 것뿐 아니라, 옛 판으로 녹음해 아직 올리지 않은 화자 분리 회의도 올린다(소리가 남아 있으면).
      10/22 아침 실장님이 폰 앱이 새 판으로 바뀌기 전에 회의를 시작한 일 — 끝날 때 올리는 코드가 없었다. */
   for(const n of (await all("notes")).sort((a, b) => (b.created || 0) - (a.created || 0))){
