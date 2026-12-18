@@ -735,12 +735,13 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
         <p class="hint" style="margin-top:6px">실시간은 말이 멎는 자리마다 잘라 적어 빠르지만, 멀리 앉은 사람의 작은 말을
           놓치고 앞뒤가 없어 덜 맞습니다(9월 18일 실측: 낱말의 57%). 회의가 끝나면 같은 소리를 길게 다시 들어
           기록을 고칩니다. 자막·통역은 그대로고, 회의록은 이 글로 만듭니다. 대화 모드에는 하지 않습니다.</p></div>
-      <div class="field"><label for="s-audioup">화자 분리 · 회의 소리를 드라이브로 올리기</label>
+      <div class="field"><label for="s-audioup">녹음을 드라이브로 올리기 (랩탑이 전사·화자 분리)</label>
         <select id="s-audioup">
-          <option value="wifi">와이파이에서만 · 1시간 회의 약 115MB</option>
-          <option value="any">어디서든 · 모바일 데이터로도 올립니다</option>
+          <option value="any">어디서든 · 모바일 데이터로도 올립니다 · 1시간 약 115MB</option>
+          <option value="wifi">와이파이에서만</option>
         </select>
-        <p class="hint" style="margin-top:6px">화자 분리를 켠 회의는 끝난 뒤 소리를 드라이브로 올리고, 랩탑이 받아 누가 말했는지 가른 뒤
+        <p class="hint" style="margin-top:6px"><b>모든 녹음</b>이 끝나면 소리를 드라이브로 올립니다(12/18). 랩탑이 받아 무료 엔진 둘로
+          전사하고, 끝나면 드라이브에서 지웁니다. 화자 분리를 켠 회의는 끝난 뒤 소리를 드라이브로 올리고, 랩탑이 받아 누가 말했는지 가른 뒤
           결과만 돌려줍니다(API 요금 없음). 랩탑을 폰 핫스팟에 물려도 길은 같습니다 — 다만 폰은 데이터 회선이라
           「와이파이에서만」이면 올리지 않고 기다립니다.</p></div>
       <div class="field"><label for="s-stt">전사 · 구간 파일과 불러온 음성</label>
@@ -1040,7 +1041,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.18-1";
+const APP_VERSION = "2026.12.18-2";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -1218,6 +1219,8 @@ if(CFG.stt === "gpt-4o-transcribe-diarize") CFG.stt = "gpt-4o-transcribe";
 /* 9/18 A/B: gpt-4o-transcribe 는 앞을 자르고 조용하면 지어냈다. 소켓이 죽은 회의(9/29 세 건)가
    전부 이 모델로 가서 무너졌다. 예비 경로도 gpt-transcribe 로 — 더 싸고($0.0045/0.006) 용어와
    언어 목록을 따로 받는다. 한 번만 옮긴다(sttMig) — 설정에서 도로 고르면 그대로 둔다. */
+/* 12/18 실장님: 모든 녹음을 끝나면 드라이브로, 데이터 회선으로도. 한 번만 옮긴다 — 설정에서 도로 고르면 그대로 둔다. */
+if(CFG.upAllMig !== "1" && cfgSafe()){ CFG.audioUpNet = "any"; CFG.upAllMig = "1"; cfgMigrated = true; }
 if(CFG.sttMig !== "1" && cfgSafe()){ if(CFG.stt === "gpt-4o-transcribe") CFG.stt = "gpt-transcribe"; CFG.sttMig = "1"; cfgMigrated = true; }
 if(!CFG.vision) CFG.vision = "gpt-4o-mini";
 /* 화자 분리는 기본으로 끈다(실장님 10/19). 목소리 본보기 없이는 150초 창마다 A·B 가 새로 붙어 회의 전체로
@@ -7931,6 +7934,12 @@ function wifiOk(){
   return c.type === "wifi" || c.type === "ethernet";
 }
 const audioBusy = n => !!(n && n.audioUp && !n.audioUp.done);
+/* 12.18-2 — 모든 녹음을 올린다. 무선 디버깅으로 폰에서 꺼내 오던 것을 없앤다: 녹음이 끝나면 소리가 드라이브로 가고
+   랩탑 감시기가 받아 무료 엔진 둘(Nemotron·Whisper)로 전사한 뒤 드라이브에서 지운다.
+   회의를 시작할 때 note.upAll 을 적는다 — 옛 회의에 소급하지 않는다(소리가 이미 없다).
+   upKeep 은 「아직 안 올렸으니 이 소리를 버리지 마라」. 다 올리면 놓는다. CFG.audioUpAll="0" 이면 예전처럼 화자 분리 회의만. */
+const UP_ALL = () => CFG.audioUpAll !== "0" && DIAR_RELAY();
+const upKeep = n => !!(n && n.upAll && DIAR_RELAY() && !(n.audioUp && n.audioUp.done));
 let audioUploading = new Set();
 
 /* 소리 조각을 하나로 이어 보낼 때의 덩이 나누기. saveAudio·diarFeed 와 같은 규칙(10분, 머리는 첫 덩이에만). */
@@ -8080,13 +8089,14 @@ async function audioUploadDone(noteId, up, fileJson, withAudio){
     const t = await gToken();
     if(up.fileId) await fetchT(G.API + "/files/" + up.fileId, { method: "PATCH",
       headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" },
-      body: JSON.stringify({ appProperties: { kind: "audio", note: noteId, u: String(Date.now()), secs: String(Math.round((up.total - 44) / 32000)), done: "1" } }) });
+      body: JSON.stringify({ appProperties: { kind: "audio", note: noteId, u: String(Date.now()), secs: String(Math.round((up.total - 44) / 32000)), diar: n.wantDiar ? "1" : "0", stt: "1", done: "1" } }) });
   }catch(e){}
   /* 소리는 드라이브에 있으니 보관 회의가 아니면 이 기기에서는 놓는다 */
-  if(!noteKeeps(n) && !DIAR_LOCAL_OK){
+  if(!noteKeeps(n) && (!DIAR_LOCAL_OK || !n.wantDiar)){
     for(const c of withAudio){ if(c.pass !== "wait"){ c.blob = null; await putRaw("chunks", c); } }
   }
-  toast("회의 소리를 드라이브에 올렸습니다 · 랩탑이 화자를 가르면 기록에 붙습니다", 6000);
+  toast(n.wantDiar ? "회의 소리를 드라이브에 올렸습니다 · 랩탑이 화자를 가르면 기록에 붙습니다"
+                   : "녹음을 드라이브에 올렸습니다 · 랩탑이 받아 전사합니다", 6000);
   renderIfOpen(noteId);
 }
 /* 덜 올린 소리를 이어 올린다. 앱이 켜질 때와 맞춤 때 부른다. 기다리지 않는다. */
@@ -8096,7 +8106,7 @@ async function resumeAudioUploads(){
      10/22 아침 실장님이 폰 앱이 새 판으로 바뀌기 전에 회의를 시작한 일 — 끝날 때 올리는 코드가 없었다. */
   for(const n of (await all("notes")).sort((a, b) => (b.created || 0) - (a.created || 0))){
     if(recording && activeNote && activeNote.id === n.id) continue;
-    const pending = audioBusy(n) || (n.wantDiar && !n.script && !n.audioUp && !n.diarRemoteU && !pass2Pending(n.id));
+    const pending = audioBusy(n) || (((n.wantDiar && !n.script && !n.diarRemoteU) || n.upAll) && !n.audioUp && !pass2Pending(n.id));
     if(!pending) continue;
     if(!n.audioUp){
       const cs = await byIndex("chunks", "note", n.id);
@@ -8741,7 +8751,7 @@ async function drain(){
         c.status = "done"; c.error = ""; c.nextAt = 0; c.slow = 0;
         c.doneAt = Date.now(); syncDirty = true;   // 동기화가 "이 노트가 바뀌었다" 고 알게
         // 화자 분리를 켰으면 오디오를 남긴다. 목소리를 가르려면 원본이 있어야 한다.
-        c.blob = (c.keepAudio || CFG.diar==="1" || noteKeeps(note)) ? c.blob : null;
+        c.blob = (c.keepAudio || CFG.diar==="1" || noteKeeps(note) || upKeep(note)) ? c.blob : null;
       }catch(err){
         c.error = err.message;
         if(err.quota){
@@ -9593,7 +9603,7 @@ async function secondPassRun(noteId, onStep){
       const lives = cs.filter(c => c.src === "live" && c.offsetMs != null && c.offsetMs < b && c.offsetMs + (c.durMs || 0) > a);
       // 사람이 지운 말이 걸린 창은 다시 받아 적지 않는다 — 지운 말이 되돌아온다
       if(lives.some(c => c.skip === "cut") || grp.some(c => c.skip === "cut")){
-        for(const c of grp){ c.pass = "kept"; if(!(noteKeeps(note) || CFG.diar === "1" || (note.wantDiar && (DIAR_LOCAL_OK || DIAR_RELAY())) || audioBusy(note))) c.blob = null; await put("chunks", c); }
+        for(const c of grp){ c.pass = "kept"; if(!(noteKeeps(note) || CFG.diar === "1" || (note.wantDiar && (DIAR_LOCAL_OK || DIAR_RELAY())) || audioBusy(note) || upKeep(note))) c.blob = null; await put("chunks", c); }
         continue;
       }
       /* 소켓이 죽어 파일이 맡았던 창은 실시간 구간이 없다 — 그때는 이미 적힌 파일 글이 잣대다.
@@ -9628,7 +9638,7 @@ async function secondPassRun(noteId, onStep){
       }catch(e){
         for(const c of grp){ c.pass = "fail"; }
       }
-      const keep = noteKeeps(note) || CFG.diar === "1" || (note.wantDiar && (DIAR_LOCAL_OK || DIAR_RELAY())) || audioBusy(note);   // 화자 분리(폰 안 또는 드라이브 올리기)가 이 소리를 쓴다
+      const keep = noteKeeps(note) || CFG.diar === "1" || (note.wantDiar && (DIAR_LOCAL_OK || DIAR_RELAY())) || audioBusy(note) || upKeep(note);   // 화자 분리(폰 안 또는 드라이브 올리기)가 이 소리를 쓴다
       // 실패한 창은 소리를 남긴다 — 회의록만 모드는 그 소리로 조각별 전사를 다시 한다
       for(const c of grp){ if(!keep && c.pass !== "fail") c.blob = null; c.doneAt = Date.now(); await put("chunks", c); }
       renderIfOpen(noteId);
@@ -9974,6 +9984,7 @@ async function startRecording(){
     brief: $("r-brief").value.trim(), terms: [],
     wantDiar: modeDoes().diar && $("r-diar").value==="1",
     keepAudio: $("r-keepaudio").value === "1" };
+  if(UP_ALL()) activeNote.upAll = true;       // 끝나면 소리를 드라이브로 — 랩탑이 전사한다
   if(talk){ CFG.talkA = activeNote.langA; CFG.talkB = activeNote.langB;
             CFG.talkOut = $("r-talkout").value; CFG.talkLive = $("r-talkq").value;
             CFG.talkLab = $("r-talklab").value; }
@@ -10327,7 +10338,7 @@ async function saveChunk(noteId, s, blob, status, offsetMs, src, durMs){
       /* 회의 모드의 이름은 "live"(기본)·"full"·"trans"·"online" 이다. 대화·파일·글 정리는 뺀다. */
       const wantPass = CFG.pass2 !== "0" && activeNote && ["live","full","trans","online"].includes(activeNote.mode);
       if(wantPass){ c.blob = blob; c.pass = "wait"; }
-      else c.blob = (CFG.diar === "1" || noteKeeps(activeNote)) ? blob : null;   // 보관하는 회의는 대화 모드라도 쥔다
+      else c.blob = (CFG.diar === "1" || noteKeeps(activeNote) || upKeep(activeNote)) ? blob : null;   // 보관하는 회의는 대화 모드라도 쥔다
     } else {
       /* 실시간이 덮지 못한 구멍이 있다. 파일이 이 시간대를 맡는다. 거기 앉았던 실시간 구간은
          지우고, 그중에 이미 읽어 준 것이 있었으면 두 번 읽지 않게 표시한다. */
@@ -10387,7 +10398,7 @@ async function finishRecording(){
      마지막 조각이 녹음기에서 건너오고 정리 전사가 소리를 집어 들 틈을 준다. */
   if(done && noteKeeps(done)) setTimeout(() => { archiveAudio(done.id); }, 8000);
   /* 화자 분리를 켠 회의는 소리를 드라이브로 올린다 — 랩탑이 가른다(중계). 마지막 조각이 건너올 틈을 준다. */
-  if(done && done.wantDiar && DIAR_RELAY())
+  if(done && (done.wantDiar || done.upAll) && DIAR_RELAY())
     setTimeout(() => { audioUpload(done.id, m => toast(m, 3000)).catch(e => toast("소리 올리기 실패: " + (e.message || e) + " · 다음 맞춤 때 이어서 올립니다", 6000)); }, 12000);
 
   /* 회의가 끝났으니 화자를 가른다. 이것이 회의록의 바탕이 되는 진짜 기록이다.
