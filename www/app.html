@@ -1041,7 +1041,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.18-3";
+const APP_VERSION = "2026.12.18-4";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -10395,11 +10395,12 @@ async function finishRecording(){
   const done = activeNote;
   activeNote = null;
   refreshList();
-  autoBackup();   // 저장소가 비워져도 되살릴 수 있게 글자만 내려 둔다
+  const bkDone = autoBackup();   // 저장소가 비워져도 되살릴 수 있게 글자만 내려 둔다
   if(done) runSecondPass(done.id);   // 보관한 소리를 50초 창으로 다시 받아 적는다 (기다리지 않는다)
   /* 녹음 보관을 골랐으면 다운로드 폴더에 한 벌 내려 둔다. 앱 저장소가 비워져도 소리가 남게.
      마지막 조각이 녹음기에서 건너오고 정리 전사가 소리를 집어 들 틈을 준다. */
-  if(done && noteKeeps(done)) setTimeout(() => { archiveAudio(done.id); }, 8000);
+  /* 백업과 소리 보관은 네이티브의 같은 「열린 파일」을 쓴다 — 백업이 끝난 뒤에 시작한다(12.18-4) */
+  if(done && noteKeeps(done)) setTimeout(async () => { try{ await bkDone; }catch(e){} archiveAudio(done.id); }, 8000);
   /* 화자 분리를 켠 회의는 소리를 드라이브로 올린다 — 랩탑이 가른다(중계). 마지막 조각이 건너올 틈을 준다. */
   if(done && (done.wantDiar || done.upAll) && DIAR_RELAY())
     setTimeout(() => { audioUpload(done.id, m => toast(m, 3000)).catch(e => toast("소리 올리기 실패: " + (e.message || e) + " · 다음 맞춤 때 이어서 올립니다", 6000)); }, 12000);
@@ -12602,10 +12603,19 @@ async function saveOut(name, mime, text, quiet){
   try{
     // 한글이 깨지지 않게 UTF-8 로 바꾼 뒤 base64 로 넘긴다.
     const bytes = new TextEncoder().encode(text);
-    let bin = "";
-    for(let i=0;i<bytes.length;i+=8192)
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i+8192));
-    const r = await NativeSaver.save({ name, mime, data: btoa(bin) });
+    /* 12.18-4 — 큰 글(전체 백업 22MB)은 3MB 씩 나눠 넘긴다. 통째로 넘기면 앱이 죽는다. */
+    const PART = 3 * 1048576, nPart = Math.max(1, Math.ceil(bytes.length / PART));
+    let r = null;
+    try{
+      for(let k = 0; k < nPart; k++){
+        const seg = bytes.subarray(k * PART, Math.min(bytes.length, (k + 1) * PART));
+        let bin = "";
+        for(let i=0;i<seg.length;i+=8192)
+          bin += String.fromCharCode.apply(null, seg.subarray(i, i+8192));
+        const mark = nPart === 1 ? "" : k === 0 ? "start" : k === nPart - 1 ? "end" : "more";
+        r = await NativeSaver.save(mark ? { name, mime, data: btoa(bin), append: mark } : { name, mime, data: btoa(bin) });
+      }
+    }catch(e){ if(nPart > 1){ try{ if(NativeSaver.cancel) await NativeSaver.cancel(); }catch(e2){} } throw e; }
     if(r && r.saved){
       if(!quiet) toast(name + " · " + r.where + "에 저장했습니다.", 5000);
       return r;
@@ -12662,10 +12672,21 @@ async function autoBackup(){
     const hhmm = pad(now.getHours()) + pad(now.getMinutes());
     const name = "transmom-자동백업-" + today + "-" + hhmm + ".json";
     const bytes = new TextEncoder().encode(JSON.stringify(payload));
-    let bin = "";
-    for(let i=0;i<bytes.length;i+=8192)
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i+8192));
-    await NativeSaver.save({ name, mime:"application/json", data: btoa(bin) });
+    /* 12.18-4 — 3MB 씩 나눠 넘긴다. 백업이 22MB 로 자라자 통째로 넘긴 글자열(60MB)을 네이티브가 못 잡아
+       앱이 죽었다(OutOfMemoryError, 12/16 11:12 · 12/18 10:13 · 12/18 15:47 — 회의가 끝날 때마다).
+       죽으면서 정리 전사·맞춤·소리 올리기가 전부 건너뛰어졌다. 3의 배수로 잘라야 base64 가 이어 붙는다. */
+    const PART = 3 * 1048576, nPart = Math.max(1, Math.ceil(bytes.length / PART));
+    try{
+      for(let k = 0; k < nPart; k++){
+        const seg = bytes.subarray(k * PART, Math.min(bytes.length, (k + 1) * PART));
+        let bin = "";
+        for(let i=0;i<seg.length;i+=8192)
+          bin += String.fromCharCode.apply(null, seg.subarray(i, i+8192));
+        const mark = nPart === 1 ? "" : k === 0 ? "start" : k === nPart - 1 ? "end" : "more";
+        await NativeSaver.save({ name, mime:"application/json", data: btoa(bin), append: mark });
+        await new Promise(r2 => setTimeout(r2, 60));
+      }
+    }catch(e){ try{ if(NativeSaver.cancel) await NativeSaver.cancel(); }catch(e2){} throw e; }
     CFG.lastBackup = today + " " + hhmm; saveCfg();
   }catch(e){ /* 실패해도 회의 흐름을 막지 않는다 */ }
 }
