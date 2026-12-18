@@ -881,6 +881,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
       <label for="r-brief">사전 자료 (선택)
         <button type="button" id="brief-file" class="linkbtn">파일에서 불러오기</button>
       </label>
+      <div id="r-memos" class="chiprow" style="margin-bottom:6px"></div>
       <textarea id="r-brief" placeholder="안건, 지난 회의록, 참고 문서를 붙여넣거나 파일에서 불러와라.&#10;여기 나온 고유명사가 전사 정확도를 크게 올린다."></textarea>
     </div>
     <p class="hint">PDF · Word · 엑셀 · 텍스트 · 사진을 읽습니다. 스캔된 PDF 와 종이 회의록,
@@ -943,6 +944,14 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
         <option value="0">보통 · gpt-transcribe · 시간당 약 $0.3</option>
         <option value="1">정확도 우선 · gpt-live-transcribe · 말하는 중에 글이 흐름 · 시간당 약 $1</option>
       </select>
+      <label for="r-talklab">시험 · 쪽지와 빠른 통역</label>
+      <select id="r-talklab" style="margin-bottom:6px">
+        <option value="0">끔 · 지금까지와 같음</option>
+        <option value="1">켬 · 쪽지를 보고 통역, 말이 멎으면 미리 옮김</option>
+      </select>
+      <p class="hint" style="margin:0 0 12px">켜면 아래 「사전 자료」에 넣은 쪽지(사람·약어·현장 말·오늘 안건)를
+        통역기가 보고 잘못 들린 낱말을 바로잡습니다. 금액·날짜는 고치지 않고 (?) 만 붙입니다.
+        말이 멎자마자 미리 옮겨 두므로 통역 호출이 두세 배로 늘 수 있습니다.</p>
       <label for="r-talkout">통역 소리를 어디로 보낼까요</label>
       <select id="r-talkout">
         <option value="other">상대 말만 읽기 · 이어폰을 안 나눠도 됩니다</option>
@@ -1031,7 +1040,7 @@ details.setgroup > .lead{margin:0 0 14px;font-size:12.5px;color:var(--muted);lin
 <script>
 "use strict";
 /* 부트로더가 이 값을 읽어 새 버전인지 판단한다. 배포할 때마다 올릴 것. */
-const APP_VERSION = "2026.12.10-1";
+const APP_VERSION = "2026.12.18-1";
 
 /* ---------- 부트 화면 걷어내기 ----------
    index.html 은 앱 본체를 받아 document.write 로 화면을 통째로 갈아 끼운다.
@@ -1155,6 +1164,7 @@ const DEFAULTS = { oai:"", ant:"",
                    talkSpk:"0",                              // 대화 모드에서 내 말의 번역을 폰 스피커로
                    live:"1", liveFast:"0",                   // 실시간 전사(소켓) · 더 빠른 모델
                    pass2:"1",                                // 회의 뒤 정리 전사(2차)
+                   talkLab:"0",                              // 시험: 대화 쪽지 + 빠른 통역(12.18-1). 끄면 예전 그대로
                    talkLive:"0",                             // 대화 모드 정확도 우선(gpt-live-transcribe). 시간당 $1 이라 기본은 끔
                    earMine:"1", earOther:"1",                // 좌우 나눠 들을 때 귀마다 소리 크기
                    oaiAdmin:"", budgetUsd:"",                // 쓴 돈 보기와 월 한도(달러)
@@ -1438,7 +1448,7 @@ function timeLabel(ts){ const d=new Date(ts); return pad(d.getHours())+":"+pad(d
    sttPrompt 가 뒤에서 40개만 남기므로 방금 손으로 넣은 낱말이 가장 확실히 살아야 한다. */
 function sttTerms(note){
   const ser = note && note.seriesId ? findSeries(note.seriesId) : null;
-  return [...glossTerms(), ...BUILTIN_TERMS, ...((ser && ser.terms) || []), ...knownPrayerNames(note), ...((note && note.terms) || [])];
+  return [...glossTerms(), ...BUILTIN_TERMS, ...((ser && ser.terms) || []), ...knownPrayerNames(note), ...((note && note.terms) || []), ...memoTerms(note)];
 }
 /* 기기 설정(용어집)과 상관없이 늘 넘기는 이름. 용어집은 기기마다 따로라 폰·노트북에 같이 넣으려면 여기가 낫다.
    11/17 귀 판정: 「NHO에서」를 트엠은 NH, Whisper 는 LH2 로 적었다(용어집에 없었음). */
@@ -2603,14 +2613,114 @@ async function extractTermsOne(brief){
   }catch(e){ return []; }
 }
 
+/* ── 시험(12.18-1): 대화 쪽지 ──
+   쪽지는 시작 화면의 「사전 자료」 칸이다(note.brief). 대화 모드에서 시험을 켰을 때만 통역기에 통째로 준다. */
+function talkLabOn(note){ return !!(note && note.mode === "talk" && CFG.talkLab === "1"); }
+function labFor(note, before){
+  if(!talkLabOn(note)) return null;
+  const hist = (before || []).filter(x => x.text).slice(-6).map(x =>
+    x.text.slice(-160) + (x.trans ? "\n→ " + x.trans.slice(-160) : "")).join("\n");
+  return { memo: note.brief || "", hist };
+}
+/* 쪽지의 낱말을 받아쓰기 힌트로 쓴다. 유료 호출 없이 그 자리에서 가른다.
+   「BBC → PCCC」 처럼 잘못 들리는 말을 적은 줄은 화살표 오른쪽(옳은 말)만 쓴다 — 왼쪽을 힌트로 주면 틀린 말을 가르치게 된다. */
+function memoTerms(note){
+  if(!talkLabOn(note) || !note.brief) return [];
+  const out = [], seen = new Set();
+  String(note.brief).split("\n").forEach(line => {
+    let l = line.replace(/^[\s#>*\-·•\d.)]+/, "");
+    const ar = l.search(/→|->|=>/);
+    if(ar >= 0) l = l.slice(ar).replace(/^(→|->|=>)/, "");
+    l.split(/[=,，、\/|:;()（）\[\]"“”]+/).forEach(x => {
+      const t = x.trim();
+      if(t.length < 2 || t.length > 30) return;
+      if(/^[\d\s.,%]+$/.test(t)) return;
+      if(t.split(/\s+/).length > 4) return;          // 문장은 힌트가 아니다
+      const k = t.toLowerCase();
+      if(!seen.has(k)){ seen.add(k); out.push(t); }
+    });
+  });
+  return out.slice(0, 150);
+}
+/* 저장해 둔 쪽지. 설정(cfg)과 따로 둔다 — 랩탑에서 만들어 폰에 넣을 때 열쇠가 든 설정을 건드리지 않으려고. */
+let MEMOS = [];
+async function memosLoad(){
+  try{ const r = await get("meta", "memos"); MEMOS = (r && r.list) || []; }catch(e){ MEMOS = []; }
+  paintMemos();
+}
+function memoName(text){ return String(text || "").split("\n")[0].replace(/^[#\s]+/, "").trim().slice(0, 24) || "쪽지"; }
+function paintMemos(){
+  const box = $("r-memos"); if(!box) return;
+  const cur = ($("r-brief").value || "").trim();
+  box.innerHTML = MEMOS.map((m, i) =>
+      '<button type="button" class="chip' + (m.text.trim() === cur ? " on" : "") + '" data-memo="' + i + '">' + esc(m.name) + '</button>').join("")
+    + '<button type="button" class="linkbtn" data-memo="save">이 내용을 쪽지로 저장</button>'
+    + (MEMOS.some(m => m.text.trim() === cur) ? '<button type="button" class="linkbtn" data-memo="del">이 쪽지 지우기</button>' : "");
+  box.querySelectorAll("[data-memo]").forEach(b => b.onclick = async () => {
+    const k = b.getAttribute("data-memo"), txt = ($("r-brief").value || "").trim();
+    if(k === "save"){
+      if(!txt){ toast("「사전 자료」에 쪽지 내용을 먼저 넣어 주세요. 첫 줄이 쪽지 이름이 됩니다."); return; }
+      const name = memoName(txt), i = MEMOS.findIndex(m => m.name === name);
+      const rec = { name, text: txt, at: Date.now() };
+      if(i >= 0) MEMOS[i] = rec; else MEMOS.push(rec);
+      await put("meta", { k: "memos", list: MEMOS });
+      toast("쪽지 「" + name + "」 저장했습니다.");
+    }else if(k === "del"){
+      MEMOS = MEMOS.filter(m => m.text.trim() !== txt);
+      await put("meta", { k: "memos", list: MEMOS });
+      $("r-brief").value = "";
+    }else{
+      const m = MEMOS[+k]; if(!m) return;
+      $("r-brief").value = (m.text.trim() === txt) ? "" : m.text;   // 다시 누르면 뺀다
+    }
+    paintMemos();
+  });
+}
+
+/* ── 시험(12.18-1): 말이 멎자마자 미리 옮긴다 ──
+   지금까지는 말이 멎고(서버 0.6초) 같은 사람이 더 말하는지 1.2초를 더 본 뒤에야 통역을 불렀다.
+   12/15 대화에서 말 끝→번역 끝이 가운데 4.0초였는데 그중 최대 1.8초가 이 기다림이다.
+   기다리는 동안 통역을 미리 불러 두고, 기다림이 끝났을 때 글이 그대로면 그 결과를 쓴다. 말이 이어졌으면 버린다.
+   미리 옮긴 것은 화면 아래 「초벌」 줄에만 보이고 소리로는 읽지 않는다 — 읽은 소리는 되돌릴 수 없다. */
+let spec = null;
+const specKey = (text, tgt) => tgt + "|" + text;
+async function specStart(L){
+  const b = L && L.batch, note = L && L.note;
+  if(!b || !talkLabOn(note) || !CFG.oai) return;
+  const lg = b.lang || quickLang(b.text);
+  const src = lg === "ko" ? "Korean" : lg === "vi" ? "Vietnamese" : "";
+  if(!src || (src !== note.langA && src !== note.langB)) return;      // 어느 쪽 말인지 모르면 미리 옮기지 않는다
+  const tgt = src === note.langA ? note.langB : note.langA;
+  const text = applyFixes(dedupeInside(b.text));
+  if(!text || text.length < 6) return;
+  const key = specKey(text, tgt);
+  if(spec && spec.key === key) return;
+  const S = { key, sents: [], sub: null, err: null, at: Date.now() };
+  spec = S;
+  let before = [];
+  try{ before = (await byIndex("chunks", "note", L.noteId)).sort(chunkOrder); }catch(e){}
+  if(spec !== S) return;                                               // 그새 말이 이어졌다
+  S.p = translateChunk(text, tgt, "", note.ctx, s0 => {
+    S.sents.push(s0);
+    if(S.sub) S.sub(s0);
+    else if(spec === S && live === L){ L.draft = S.sents.join(" "); livePaint(); }
+  }, labFor(note, before)).catch(e => { S.err = e; return null; });
+}
+
 /* 통역기가 옮기지 않고 사과하거나 못 하겠다고 돌려준 글. 10/14 에 「입니다.」 한 마디를 받고
    "Xin lỗi, tôi không thể dịch đoạn này vì nó không có ngữ cảnh đầy đủ." 를 돌려줘 상대에게 나갔다.
    지시문으로 막되, 그래도 나오면 여기서 거른다. */
 function transRefusal(s){
   return /xin lỗi,? (tôi|nhưng) (không thể|không) dịch|không thể dịch đoạn|죄송하지만.{0,20}(번역|통역)|번역할 수 없|i'?m sorry,? (but )?i (can(no|')t|am unable to) translate|cannot translate (this|the)/i.test(String(s || ""));
 }
-async function translateChunk(text, target, prevPair, ctxHint, onSentence){
+async function translateChunk(text, target, prevPair, ctxHint, onSentence, lab){
   if(!text) return "";
+  /* 시험(12.18-1). 12/15 뜽 대화에서 받아쓰기가 Mr Hậu 를 「mít tờ Hầu」, PCCC 를 「BBC」, defect 를 「đi Pháp」 로
+     적었고, 통역기는 「적힌 대로 옮겨라」 는 지시대로 「미트 테이블」「BBC」「프랑스로 가는 작업」 이라고 옮겼다.
+     쪽지(이 대화에 나올 사람·약어·현장 말)와 최근 주고받은 말을 주고, 뜻이 안 통하는 낱말만 그것에 비춰
+     바로잡아 옮기게 한다. 숫자·돈·날짜·된다/안 된다는 절대 고치지 않는다 — 그럴듯하게 고친 숫자가 가장 위험하다. */
+  const memo = lab && lab.memo ? String(lab.memo).slice(0, 4000) : "";
+  const hist = lab && lab.hist ? String(lab.hist) : "";
   const sys = [
     "You are a simultaneous interpreter for on-site construction and business meetings in Southeast Asia (Vietnam, Cambodia).",
     "Translate the user's transcript segment into "+target+".",
@@ -2656,8 +2766,16 @@ async function translateChunk(text, target, prevPair, ctxHint, onSentence){
     /* 용어집을 구간마다 바뀌는 것(맥락·앞 구간)보다 앞에 둔다. 앞머리가 매번 같으면 OpenAI 가
        그 부분을 캐시해 값을 덜 받는다. 예전에는 앞 구간이 용어집보다 앞에 있어 앞머리가 늘 달랐다. */
     CFG.gloss ? "Glossary. Use these renderings exactly:\n"+CFG.gloss : "",
+    memo ? "BRIEFING NOTE for this conversation — people, companies, abbreviations, site jargon and today's agenda:\n" + memo : "",
+    (memo || hist) ? "SPEECH-RECOGNITION REPAIR — the transcript often mishears names, abbreviations and jargon "
+      + "(for example 'BBC' for 'PCCC', 'đi Pháp' for 'defect', 'mít tờ' for 'Mr'). When a word or phrase makes no sense "
+      + "in this conversation and sounds like an item in the briefing note or in the recent conversation, translate it as that item. "
+      + "This overrides the NAMES rule only for names listed in the briefing note. Leave alone anything that already makes sense. "
+      + "NEVER repair numbers, money, dates, quantities, or yes/no polarity: translate them exactly as transcribed. "
+      + "If such a value clearly conflicts with the briefing note or the recent conversation, still keep it as transcribed and put ' (?)' right after it." : "",
     ctxHint ? "Meeting context: "+ctxHint : "",
-    prevPair ? "Context only — the previous segment, already translated. Use it for pronouns and flow. It is NOT part of the text to translate, but the user's message must still be translated in full:\n"+prevPair : ""
+    hist ? "Recent conversation — context only, oldest first. It is NOT part of the text to translate, but the user's message must still be translated in full:\n" + hist : "",
+    (prevPair && !hist) ? "Context only — the previous segment, already translated. Use it for pronouns and flow. It is NOT part of the text to translate, but the user's message must still be translated in full:\n"+prevPair : ""
   ].filter(Boolean).join("\n\n");
   /* 통역기에 보내는 것은 예전과 한 글자도 다르지 않다 — 구간 전체 한 덩이, 호출 한 번.
      바뀌는 것은 다 만들어질 때까지 기다릴 것인가 하나뿐이다. 그래서 번역의 정확도가
@@ -6893,7 +7011,7 @@ function transNeed(target){
 
 /* 이번 회의에서 잰 것. 어디가 느린지는 이 숫자로만 갈린다.
    화면 어디에도 자동으로 뜨지 않는다. 설정에서 눌러야 보인다. */
-let lat = { up:[], srv:[], trans:[], first:[], dur:[], stt:[], live:[], qwait:[], trans2:0, calls:0 };
+let lat = { up:[], srv:[], trans:[], first:[], dur:[], stt:[], live:[], qwait:[], spec:[], trans2:0, calls:0 };
 const latAdd = (k, v) => { if(v > 0 && lat[k]){ lat[k].push(v); if(lat[k].length > 400) lat[k].shift(); } };
 const latMid = a => { if(!a || !a.length) return 0; const b = a.slice().sort((x,y)=>x-y); return b[b.length>>1]; };
 
@@ -8416,6 +8534,7 @@ async function absorbText(c, note, raw, before, prompt){
       /* 대화 모드에서 한 낱말짜리 추임새("네." "Yeah.")는 읽지 않는다. 읽는 줄이 말을 못 따라가
          진짜 문장이 밀리는 것이 더 나쁘다. 자막에는 남는다. */
       if(note.mode === "talk" && normText(s).length <= 4) return;
+      s = s.replace(/\s*\(\?\)/g, "");            // 「확인」 표시는 눈으로만 본다
       if(viaSpk){ if(!looksUntranslated(s, tgt)) speakOut(s, TTS_LANG[tgt] || "vi-VN", c.id); }
       else speakTrans(s, tgt, pan, c.id, gain);
     };
@@ -8451,7 +8570,19 @@ async function absorbText(c, note, raw, before, prompt){
     /* 고침 사전은 전사문에만 걸고 있었다. 그런데 통역기가 옳게 받아쓴 이름을 제 마음대로 다시
        바꿔 쓰는 일이 있다(Thiên Phú → Thien Phu). 옮긴 글에도 한 번 더 건다. 워들리의 Replace 가
        전사·번역 양쪽에 걸리는 것과 같은 까닭이다. */
-    c.trans = fixDateOrder(applyFixes(await translateChunk(c.text, tgt, pair, note.ctx, onSent)));
+    const lab = labFor(note, before);
+    let out = null;
+    const S = spec;
+    if(S && lab && S.p && S.key === specKey(c.text, tgt)){
+      spec = null;
+      S.sents.forEach(onSent);                      // 벌써 나온 문장부터 읽고 올린다
+      S.sub = onSent;
+      out = await S.p;                              // 실패했으면 null — 아래에서 예전처럼 부른다
+      if(out != null) latAdd("spec", Date.now() - S.at);
+      else { partial = ""; firstAt = 0; }
+    }
+    if(out == null) out = await translateChunk(c.text, tgt, pair, note.ctx, onSent, lab);
+    c.trans = fixDateOrder(applyFixes(out));
     /* 회의에서 고른 언어로 말한 구간은 통역이 원문을 그대로 돌려준다 — 지시문이 "이미 그 언어인
        부분은 그대로 두라" 고 시키기 때문이다. 그것을 그대로 두면 화면에 같은 글이 두 번 찍힌다.
        한국어 회의를 통역 대상 한국어로 맞춰 녹음하면 **모든 줄이 두 겹**이 된다(10/5 div2 주간회의).
@@ -9163,7 +9294,7 @@ function liveTurnDone(L, turn, text){
   if(talkBatchOn(L)){
     if(t) return liveBatchAdd(L, turn, t);
     /* 빈 차례(헛잡은 소리)로 끝났다. 모으던 것이 시계 없이 서 있으면 다시 건다. */
-    if(L.batch && !L.batch.t && !L.turn) L.batch.t = setTimeout(() => liveBatchFlush(L), TALK_IDLE_MS);
+    if(L.batch && !L.batch.t && !L.turn) L.batch.t = setTimeout(() => liveBatchFlush(L), talkIdleMs(L));
     return;
   }
   if(!t) return;
@@ -9197,6 +9328,7 @@ function liveTurnDone(L, turn, text){
    164번 옮기던 것이 74번, 더 기다리는 시간은 가운데 4초·최대 12초다.
    영어처럼 어느 쪽인지 글자로 모르는 말은 모으던 덩이에 붙인다. */
 const TALK_BATCH_MS = 12000, TALK_IDLE_MS = 1200, TALK_WAIT_MS = 8000;
+function talkIdleMs(L){ return talkLabOn(L && L.note) ? 500 : TALK_IDLE_MS; }   // 시험: 서버 0.6초 + 0.5초
 function talkBatchOn(L){ return !!(L && L.note && L.note.mode === "talk" && CFG.talkBatch !== "0"); }
 function quickLang(s){
   const han = (s.match(/[가-힣]/g) || []).length, vi = (s.match(VIET_RE) || []).length;
@@ -9219,12 +9351,14 @@ function liveBatchAdd(L, turn, t){
   clearTimeout(b.t); b.t = null;
   if((b.turn.endRec || 0) - (b.turn.startRec || 0) >= TALK_BATCH_MS || L.closed){ liveBatchFlush(L); return; }
   /* 벌써 다음 말이 시작됐으면(L.turn) 그 말이 끝날 때까지 둔다. 아니면 1.2초 기다려 본다. */
-  b.t = setTimeout(() => liveBatchFlush(L), L.turn ? TALK_WAIT_MS : TALK_IDLE_MS);
+  b.t = setTimeout(() => liveBatchFlush(L), L.turn ? TALK_WAIT_MS : talkIdleMs(L));
+  L.draft = "";
+  specStart(L);
   livePaint();
 }
 function liveBatchFlush(L){
   const b = L && L.batch; if(!b) return;
-  clearTimeout(b.t); L.batch = null;
+  clearTimeout(b.t); L.batch = null; L.draft = "";
   liveChain = liveChain.then(() => liveAbsorb(L, b.turn, b.text)).catch(() => {});
   livePaint();
 }
@@ -9288,7 +9422,8 @@ function livePaint(){
   const L = live;
   if(!L || openId !== L.noteId) return;
   const held = (L.batch ? L.batch.text + " " : "") + (L.partial || "");
-  const txt = held.trim() ? "듣는 중 · " + held.trim().slice(-160) : "듣는 중…";
+  const txt = (held.trim() ? "듣는 중 · " + held.trim().slice(-160) : "듣는 중…")
+            + (L.draft ? "  ▸ 초벌 · " + String(L.draft).slice(-200) : "");
   const el = document.querySelector("#pane-raw .livepart");
   if(el){ el.textContent = txt; return; }
   if(Date.now() - livePaintT < 600) return;
@@ -9840,14 +9975,15 @@ async function startRecording(){
     wantDiar: modeDoes().diar && $("r-diar").value==="1",
     keepAudio: $("r-keepaudio").value === "1" };
   if(talk){ CFG.talkA = activeNote.langA; CFG.talkB = activeNote.langB;
-            CFG.talkOut = $("r-talkout").value; CFG.talkLive = $("r-talkq").value; }
+            CFG.talkOut = $("r-talkout").value; CFG.talkLive = $("r-talkq").value;
+            CFG.talkLab = $("r-talklab").value; }
   // 이 회의에서 고른 것을 기본값으로 삼는다. 다음에도 대개 같기 때문이다.
   CFG.tts = modeDoes().translate ? $("r-tts").value : "0";
   CFG.diar = $("r-diar").value;
   CFG.keepAudio = $("r-keepaudio").value;
   saveCfg();
   await put("notes", activeNote);
-  primeTerms(activeNote.id, activeNote.brief);
+  if(!talkLabOn(activeNote)) primeTerms(activeNote.id, activeNote.brief);   // 쪽지는 memoTerms 가 그 자리에서 가른다
 
   seq=0; recording=true; paused=false; startedAt=Date.now();
   pausedTotal=0; pauseAt=0; webOffset=0;
@@ -13515,6 +13651,8 @@ $("fab").onclick = ()=>{ if(!CFG.oai){ toast("먼저 설정에서 OpenAI 키를 
   $("r-lang-b").value = CFG.talkB || "Vietnamese";
   $("r-talkout").value = CFG.talkOut || "other";
   $("r-talkq").value = CFG.talkLive === "1" ? "1" : "0";
+  $("r-talklab").value = CFG.talkLab === "1" ? "1" : "0";
+  memosLoad();
   if($("r-ttsrate")){ $("r-ttsrate").value = String(parseFloat(CFG.ttsRate) || 1.2);
     $("r-ttsrate").onchange = () => { CFG.ttsRate = $("r-ttsrate").value; saveCfg();
       if($("s-ttsrate")) $("s-ttsrate").value = CFG.ttsRate; paintTtsBtn(); }; }
